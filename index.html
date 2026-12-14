@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<title>Finish First</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0b0c;color:#eee;font:16px/1.4 system-ui,sans-serif;padding:20px 18px 80px;max-width:520px;margin:auto}
+h1{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:#888;margin:0 0 18px}h2{margin:0 0 4px;font-size:24px}
+.big{font-size:64px;font-weight:700;line-height:1}.lime{color:#c5f72e}.red{color:#ff5a4d}.dim{color:#888;font-size:14px}
+.card{background:#151517;border-radius:14px;padding:14px;margin:12px 0}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.bar{height:8px;background:#26262a;border-radius:9px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:#c5f72e}
+button,.btn{background:#c5f72e;color:#000;border:0;border-radius:10px;padding:11px 14px;font:600 15px system-ui;width:100%;margin-top:8px}
+button.sm,.btn.sm{width:auto;padding:8px 12px;font-size:14px;margin:0}button.ghost{background:#26262a;color:#eee}button:disabled{opacity:.35}
+input[type=text],input[type=date],textarea{width:100%;background:#0b0b0c;border:1px solid #333;color:#eee;border-radius:10px;padding:11px;font:16px system-ui;margin:6px 0}
+label.ck{display:flex;gap:10px;align-items:center;padding:6px 0}label.ck input{width:20px;height:20px}
+.ok{color:#c5f72e}.bad{color:#ff5a4d;font-size:13px}.warn{background:#2a1512;border:1px solid #ff5a4d;color:#ffb3ab;border-radius:12px;padding:12px;margin:12px 0}
+.g{margin:14px 0 4px;color:#888;font-size:12px;text-transform:uppercase;letter-spacing:.1em}a{color:#888}
+</style></head><body>
+<h1>Finish First</h1><div id="app"></div>
+<script>
+const SLOTS=[
+{id:'logo_svg',g:'Logo set',label:'Primary logo (SVG)',ext:['svg'],min:200},
+{id:'logo_png',g:'Logo set',label:'Primary logo (PNG)',ext:['png'],min:5e3},
+{id:'icon_svg',g:'Logo set',label:'Icon (SVG)',ext:['svg'],min:200},
+{id:'icon_png',g:'Logo set',label:'Icon (PNG)',ext:['png'],min:2e3},
+{id:'strategy',g:'Strategy',label:'Strategy PDF',ext:['pdf'],min:5e4},
+{id:'guide',g:'Guidelines',label:'Brand guidelines PDF (1920x1080)',ext:['pdf'],min:3e5,page:[1920,1080]},
+{id:'mock',g:'Mockups',label:'Application mockups (PDF or ZIP)',ext:['pdf','zip'],min:5e4},
+{id:'station',g:'Stationery',label:'Stationery set (PDF or ZIP)',ext:['pdf','zip'],min:5e4},
+{id:'motion',g:'Motion',label:'Showreel (MP4)',ext:['mp4'],min:5e5}];
+const GROUPS=[...new Set(SLOTS.map(s=>s.g))],DAY=864e5;
+const load=()=>{try{return JSON.parse(localStorage.ff)||{}}catch{return{}}};let S=load();S.hist=S.hist||[];
+const save=()=>{localStorage.ff=JSON.stringify(S);render()};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id);
+const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const endOf=s=>new Date(s+'T23:59:59').getTime();
+const slots=p=>SLOTS.filter(s=>p.groups.includes(s.g));
+
+async function check(f,s,start){
+ const ext=f.name.split('.').pop().toLowerCase();
+ if(!s.ext.includes(ext))return'Needs a .'+s.ext.join(' or .')+' file';
+ if(f.size<s.min)return'Too small, looks empty or unfinished';
+ if(f.lastModified<start)return'This file is older than the project, so it is not new work';
+ const t=new TextDecoder('latin1').decode(new Uint8Array(await f.slice(0,8192).arrayBuffer()));
+ const magic={pdf:t.startsWith('%PDF-'),png:t.startsWith('\x89PNG'),zip:t.startsWith('PK'),mp4:t.slice(4,8)==='ftyp',svg:/<svg/i.test(t)}[ext];
+ if(!magic)return'Not a real '+ext.toUpperCase()+' inside (renamed or corrupt)';
+ if(s.page){const b=new TextDecoder('latin1').decode(new Uint8Array(await f.slice(0,1e6).arrayBuffer()));
+  const m=[...b.matchAll(/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
+  if(m.length&&!m.some(x=>Math.abs(x[1]-s.page[0])<2&&Math.abs(x[2]-s.page[1])<2))return'Page size is '+Math.round(m[0][1])+'x'+Math.round(m[0][2])+', needs '+s.page.join('x');}
+ return'';
+}
+async function attach(id,inp){const p=S.active,s=SLOTS.find(x=>x.id===id),f=inp.files[0];if(!f)return;
+ const err=await check(f,s,p.start);p.files=p.files||{};
+ if(err){p.err=p.err||{};p.err[id]=err;delete p.files[id]}else{p.files[id]={n:f.name,sz:f.size};if(p.err)delete p.err[id]}save()}
+
+function render(){const A=$('app'),p=S.active;if(!p)return A.innerHTML=startView();
+ const sl=slots(p),done=sl.filter(s=>p.files&&p.files[s.id]).length,pct=done/sl.length;
+ const left=Math.ceil((endOf(p.deadline)-Date.now())/DAY),el=Math.min(1,Math.max(0,(Date.now()-p.start)/(endOf(p.deadline)-p.start)));
+ const late=left<0,behind=!late&&el-pct>.1;let h=`<h2>${esc(p.name)}</h2><div class="dim">Deadline ${p.deadline}${p.log.length?' · '+p.log.length+' scope change(s)':''}</div>
+ <div class="card"><div class="big ${late?'red':'lime'}">${late?-left:left}</div><div>${late?'days OVERDUE':'days left'}</div>
+ <div class="bar"><i style="width:${pct*100}%"></i></div><div class="dim">${Math.round(el*100)}% of time used · ${done}/${sl.length} deliverables verified</div></div>`;
+ if(late||behind)h+=`<div class="warn"><b>${late?'You are past the deadline.':'You are behind pace.'}</b> No other project until this one is done. Finish it.</div>`;
+ let g='';for(const s of sl){if(s.g!==g){g=s.g;h+=`<div class="g">${g}</div>`}const f=p.files&&p.files[s.id],e=p.err&&p.err[s.id];
+  h+=`<div class="card"><div class="row"><div>${f?'<span class="ok">✓</span> ':''}${s.label}<div class="dim">${f?esc(f.n):'Not attached'}</div></div>
+  <label class="btn sm ghost">${f?'Replace':'Attach'}<input type="file" hidden onchange="attach('${s.id}',this)"></label></div>${e?`<div class="bad">✗ ${e}</div>`:''}</div>`}
+ h+=`<button ${done<sl.length?'disabled':''} onclick="finish()">I'm done: unlock next project</button>${done<sl.length?`<div class="dim">${sl.length-done} left to verify. Each file must be attached and pass the checks.</div>`:''}
+ <button class="ghost" onclick="scopeForm()">Scope change</button><div id="x"></div>
+ <p class="dim"><a href="#" onclick="abandon();return false">Abandon project</a></p>`;A.innerHTML=h}
+
+function startView(){const t=iso(new Date(Date.now()+28*DAY));
+ return`<h2>No active project</h2><div class="dim">Start one. Only one at a time.</div><div class="card"><input id="n" type="text" placeholder="Project name (e.g. RiseSeq)">
+ <div class="dim">Deadline</div><input id="d" type="date" value="${t}"><div class="g">Deliverables that apply</div>
+ ${GROUPS.map(g=>`<label class="ck"><input type="checkbox" class="gc" value="${g}" checked>${g}</label>`).join('')}
+ <button onclick="start()">Lock it in</button></div>`+
+ (S.hist.length?`<div class="g">History</div>`+S.hist.slice().reverse().map(h=>`<div class="dim">${esc(h.name)} · ${h.status} ${h.end} · ${h.scope} scope change(s)</div>`).join(''):'')}
+
+function start(){const n=$('n').value.trim(),d=$('d').value,g=[...document.querySelectorAll('.gc:checked')].map(x=>x.value);
+ if(!n||!d||!g.length||endOf(d)<Date.now())return alert('Name, a future deadline and at least one deliverable.');
+ S.active={name:n,deadline:d,groups:g,start:Date.now(),files:{},log:[]};save()}
+function finish(){const p=S.active;S.hist.push({name:p.name,status:'finished',end:iso(new Date()),scope:p.log.length});S.active=null;save()}
+function abandon(){const p=S.active;if(prompt('Type the project name to abandon it:')!==p.name)return;S.hist.push({name:p.name,status:'ABANDONED',end:iso(new Date()),scope:p.log.length});S.active=null;save()}
+function scopeForm(){const p=S.active;$('x').innerHTML=`<div class="card"><div class="dim">Changing scope costs time. Say why, and move the deadline.</div>
+ <textarea id="r" rows="2" placeholder="Why? (min 10 characters)"></textarea><input id="nd" type="date" value="${p.deadline}">
+ ${GROUPS.map(g=>`<label class="ck"><input type="checkbox" class="sc" value="${g}" ${p.groups.includes(g)?'checked':''}>${g}</label>`).join('')}
+ <button onclick="scope()">Apply</button></div>`}
+function scope(){const p=S.active,r=$('r').value.trim(),nd=$('nd').value,g=[...document.querySelectorAll('.sc:checked')].map(x=>x.value);
+ if(r.length<10||!g.length)return alert('Give a real reason and keep at least one deliverable.');
+ const grew=g.some(x=>!p.groups.includes(x));if(grew&&nd<=p.deadline)return alert('Adding deliverables needs a later deadline.');
+ p.log.push({at:Date.now(),why:r,from:p.deadline,to:nd});p.deadline=nd;p.groups=g;save()}
+render();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
