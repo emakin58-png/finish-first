@@ -31,12 +31,35 @@ const SLOTS=[
 {id:'motion',g:'Motion',label:'Showreel (MP4)',ext:['mp4'],min:5e5}];
 const GROUPS=[...new Set(SLOTS.map(s=>s.g))],DAY=864e5;
 const load=()=>{try{return JSON.parse(localStorage.ff)||{}}catch{return{}}};let S=load();S.hist=S.hist||[];
-const save=()=>{localStorage.ff=JSON.stringify(S);render()};
+const save=()=>{localStorage.ff=JSON.stringify(S);render();nag()};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $=id=>document.getElementById(id);
 const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const endOf=s=>new Date(s+'T23:59:59').getTime();
 const slots=p=>SLOTS.filter(s=>p.groups.includes(s.g));
+
+/* Reminders via ntfy.sh: scheduled up to 71h ahead, replaced by fixed IDs so there are no duplicates. */
+S.topic=S.topic||'finish-'+[...crypto.getRandomValues(new Uint8Array(12))].map(b=>(b%36).toString(36)).join('');
+const NT='https://ntfy.sh/'+S.topic+'/',H=36e5;
+async function push(id,body,o={}){try{const h={Title:'Finish First',Priority:String(o.pri||3)};if(o.at)h.At=String(Math.floor(o.at/1e3));if(o.tags)h.Tags=o.tags;
+ return(await fetch(NT+id,{method:'POST',headers:h,body})).ok}catch{return false}}
+async function nag(){const p=S.active,now=Date.now();let want={},sig='none';
+ if(p){const sl=slots(p),done=sl.filter(s=>p.files&&p.files[s.id]).length,end=endOf(p.deadline),ends=now+71*H;
+  const el0=Math.min(1,(now-p.start)/(end-p.start)),mode=now>end?'L':el0-done/sl.length>.1?'B':'N';sig=[p.name,p.deadline,done,mode].join('|');
+  if(sig===S.sig&&now-S.planAt<6*H)return;
+  for(let t=Math.ceil((now+6e4)/H)*H;t<ends;t+=H){const h=new Date(t).getHours(),el=Math.min(1,(t-p.start)/(end-p.start)),late=t>end,behind=el-done/sl.length>.1,left=Math.ceil((end-t)/DAY);
+   if(h<9||h>20||(!(late||behind)&&h%2))continue;
+   want['s'+t/H]={t,pri:late?5:behind?4:3,tags:late||behind?'rotating_light':'hourglass',
+    body:p.name+': '+(late?-left+' days OVERDUE':left+' days left')+', '+done+'/'+sl.length+' delivered. '+(late||behind?'You are behind. No other project.':'Stay on it.')}}}
+ else if(!(S.sched||[]).length)return;
+ const ks=Object.keys(want),lk=ks[ks.length-1];if(lk)want[lk].body='Open Finish First now or reminders stop. '+want[lk].body;
+ for(const id of S.sched||[])if(!want[id])fetch(NT+id,{method:'DELETE'}).catch(()=>{});
+ S.sched=Object.keys(want);S.sig=sig;S.planAt=now;localStorage.ff=JSON.stringify(S);
+ for(const[id,w]of Object.entries(want))await push(id,w.body,{at:w.t,pri:w.pri,tags:w.tags})}
+async function testPush(){alert(await push('test'+Date.now(),'Test OK: reminders will show up here.',{pri:4})?'Sent. Check the ntfy app.':'Could not reach ntfy. Check your connection.')}
+const notifCard=()=>`<div class="card"><div class="g" style="margin-top:0">Reminders</div><div class="dim">1. Install the free <b>ntfy</b> app. 2. Tap + and subscribe to this topic on ntfy.sh:</div>
+ <div style="font:600 15px ui-monospace,monospace;word-break:break-all;margin:8px 0;user-select:all">${S.topic}</div><button class="ghost" onclick="testPush()">Send test notification</button>
+ <div class="dim" style="margin-top:8px">Open this app at least every 3 days to keep reminders scheduled.</div></div>`;
 
 async function check(f,s,start){
  const ext=f.name.split('.').pop().toLowerCase();
@@ -67,13 +90,13 @@ function render(){const A=$('app'),p=S.active;if(!p)return A.innerHTML=startView
   <label class="btn sm ghost">${f?'Replace':'Attach'}<input type="file" hidden onchange="attach('${s.id}',this)"></label></div>${e?`<div class="bad">✗ ${e}</div>`:''}</div>`}
  h+=`<button ${done<sl.length?'disabled':''} onclick="finish()">I'm done: unlock next project</button>${done<sl.length?`<div class="dim">${sl.length-done} left to verify. Each file must be attached and pass the checks.</div>`:''}
  <button class="ghost" onclick="scopeForm()">Scope change</button><div id="x"></div>
- <p class="dim"><a href="#" onclick="abandon();return false">Abandon project</a></p>`;A.innerHTML=h}
+ ${notifCard()}<p class="dim"><a href="#" onclick="abandon();return false">Abandon project</a></p>`;A.innerHTML=h}
 
 function startView(){const t=iso(new Date(Date.now()+28*DAY));
  return`<h2>No active project</h2><div class="dim">Start one. Only one at a time.</div><div class="card"><input id="n" type="text" placeholder="Project name (e.g. RiseSeq)">
  <div class="dim">Deadline</div><input id="d" type="date" value="${t}"><div class="g">Deliverables that apply</div>
  ${GROUPS.map(g=>`<label class="ck"><input type="checkbox" class="gc" value="${g}" checked>${g}</label>`).join('')}
- <button onclick="start()">Lock it in</button></div>`+
+ <button onclick="start()">Lock it in</button></div>${notifCard()}`+
  (S.hist.length?`<div class="g">History</div>`+S.hist.slice().reverse().map(h=>`<div class="dim">${esc(h.name)} · ${h.status} ${h.end} · ${h.scope} scope change(s)</div>`).join(''):'')}
 
 function start(){const n=$('n').value.trim(),d=$('d').value,g=[...document.querySelectorAll('.gc:checked')].map(x=>x.value);
@@ -89,5 +112,5 @@ function scope(){const p=S.active,r=$('r').value.trim(),nd=$('nd').value,g=[...d
  if(r.length<10||!g.length)return alert('Give a real reason and keep at least one deliverable.');
  const grew=g.some(x=>!p.groups.includes(x));if(grew&&nd<=p.deadline)return alert('Adding deliverables needs a later deadline.');
  p.log.push({at:Date.now(),why:r,from:p.deadline,to:nd});p.deadline=nd;p.groups=g;save()}
-render();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+render();nag();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>
