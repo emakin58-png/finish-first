@@ -40,11 +40,15 @@ const slots=p=>SLOTS.filter(s=>p.groups.includes(s.g));
 
 /* Reminders via ntfy.sh: scheduled up to 71h ahead, replaced by fixed IDs so there are no duplicates. */
 S.topic=S.topic||'finish-'+[...crypto.getRandomValues(new Uint8Array(12))].map(b=>(b%36).toString(36)).join('');
-const NT='https://ntfy.sh/'+S.topic+'/',H=36e5;
+const NT='https://ntfy.sh/'+S.topic+'/',H=36e5,NAT=()=>!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+async function nativeSched(want){const L=Capacitor.Plugins.LocalNotifications;if((await L.requestPermissions()).display!=='granted')return false;
+ const pend=(await L.getPending()).notifications;if(pend.length)await L.cancel({notifications:pend});
+ const list=Object.entries(want).slice(0,60).map(([id,w])=>({id:+id.slice(1),title:'Finish First',body:w.body,schedule:{at:new Date(w.t)}}));
+ if(list.length)await L.schedule({notifications:list});return true}
 async function push(id,body,o={}){try{const h={Title:'Finish First',Priority:String(o.pri||3)};if(o.at)h.At=String(Math.floor(o.at/1e3));if(o.tags)h.Tags=o.tags;
  return(await fetch(NT+id,{method:'POST',headers:h,body})).ok}catch{return false}}
 async function nag(){const p=S.active,now=Date.now();let want={},sig='none';
- if(p){const sl=slots(p),done=sl.filter(s=>p.files&&p.files[s.id]).length,end=endOf(p.deadline),ends=now+71*H;
+ if(p){const sl=slots(p),done=sl.filter(s=>p.files&&p.files[s.id]).length,end=endOf(p.deadline),ends=now+(NAT()?168:71)*H;
   const el0=Math.min(1,(now-p.start)/(end-p.start)),mode=now>end?'L':el0-done/sl.length>.1?'B':'N';sig=[p.name,p.deadline,done,mode].join('|');
   if(sig===S.sig&&now-S.planAt<6*H)return;
   for(let t=Math.ceil((now+6e4)/H)*H;t<ends;t+=H){const h=new Date(t).getHours(),el=Math.min(1,(t-p.start)/(end-p.start)),late=t>end,behind=el-done/sl.length>.1,left=Math.ceil((end-t)/DAY);
@@ -53,11 +57,12 @@ async function nag(){const p=S.active,now=Date.now();let want={},sig='none';
     body:p.name+': '+(late?-left+' days OVERDUE':left+' days left')+', '+done+'/'+sl.length+' delivered. '+(late||behind?'You are behind. No other project.':'Stay on it.')}}}
  else if(!(S.sched||[]).length)return;
  const ks=Object.keys(want),lk=ks[ks.length-1];if(lk)want[lk].body='Open Finish First now or reminders stop. '+want[lk].body;
+ if(NAT()){S.sched=Object.keys(want);S.sig=sig;S.planAt=now;localStorage.ff=JSON.stringify(S);try{await nativeSched(want)}catch(e){}return}
  for(const id of S.sched||[])if(!want[id])fetch(NT+id,{method:'DELETE'}).catch(()=>{});
  S.sched=Object.keys(want);S.sig=sig;S.planAt=now;localStorage.ff=JSON.stringify(S);
  for(const[id,w]of Object.entries(want))await push(id,w.body,{at:w.t,pri:w.pri,tags:w.tags})}
-async function testPush(){alert(await push('test'+Date.now(),'Test OK: reminders will show up here.',{pri:4})?'Sent. Check the ntfy app.':'Could not reach ntfy. Check your connection.')}
-const notifCard=()=>`<div class="card"><div class="g" style="margin-top:0">Reminders</div><div class="dim">1. Install the free <b>ntfy</b> app. 2. Tap + and subscribe to this topic on ntfy.sh:</div>
+async function testPush(){if(NAT()){try{const L=Capacitor.Plugins.LocalNotifications;if((await L.requestPermissions()).display!=='granted')return alert('Allow notifications in iPhone Settings.');await L.schedule({notifications:[{id:1,title:'Finish First',body:'Test OK: reminders work.',schedule:{at:new Date(Date.now()+5000)}}]});alert('Test arrives in 5 seconds. Lock the phone.')}catch(e){alert('Failed: '+e.message)}return}alert(await push('test'+Date.now(),'Test OK: reminders will show up here.',{pri:4})?'Sent. Check the ntfy app.':'Could not reach ntfy. Check your connection.')}
+const notifCard=()=>NAT()?`<div class="card"><div class="g" style="margin-top:0">Reminders</div><div class="dim">Built in. They are scheduled on this phone, no extra app.</div><button class="ghost" onclick="testPush()">Send test notification</button></div>`:`<div class="card"><div class="g" style="margin-top:0">Reminders</div><div class="dim">1. Install the free <b>ntfy</b> app. 2. Tap + and subscribe to this topic on ntfy.sh:</div>
  <div style="font:600 15px ui-monospace,monospace;word-break:break-all;margin:8px 0;user-select:all">${S.topic}</div><button class="ghost" onclick="testPush()">Send test notification</button>
  <div class="dim" style="margin-top:8px">Open this app at least every 3 days to keep reminders scheduled.</div></div>`;
 
